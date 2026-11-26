@@ -1,0 +1,4 @@
+/.devbox/
+/.wp-content/
+/vendor/
+.phpunit.result.cache

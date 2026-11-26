@@ -1,0 +1,37 @@
+{
+	"name": "humanmade/hm-relative-headings",
+	"description": "Re-levels the headings in post content so they sit below the post title.",
+	"type": "wordpress-plugin",
+	"license": "GPL-2.0-or-later",
+	"authors": [
+		{
+			"name": "Human Made"
+		}
+	],
+	"require": {
+		"php": ">=8.2"
+	},
+	"require-dev": {
+		"brain/monkey": "^2.8",
+		"humanmade/coding-standards": "^2.5",
+		"phpunit/phpunit": "^9.6",
+		"roots/wordpress-no-content": "^7.1",
+		"wp-phpunit/wp-phpunit": "^7.1",
+		"yoast/phpunit-polyfills": "^4.0"
+	},
+	"scripts": {
+		"lint": "phpcs",
+		"lint:fix": "phpcbf",
+		"test": [
+			"@test:unit",
+			"@test:integration"
+		],
+		"test:unit": "phpunit --testsuite unit",
+		"test:integration": "bin/test-integration.sh"
+	},
+	"config": {
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true
+		}
+	}
+}

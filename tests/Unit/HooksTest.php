@@ -29,12 +29,17 @@ class HooksTest extends TestCase {
 	// The post that get_the_ID() reports, which is the post being rendered.
 	private int $current_post_id = 7;
 
+	// The blog that get_current_blog_id() reports.
+	private int $current_blog_id = 1;
+
 	protected function setUp() : void {
 		parent::setUp();
 		Monkey\setUp();
 		title_levels( [] );
 		$this->current_post_id = 7;
+		$this->current_blog_id = 1;
 		Functions\when( 'get_the_ID' )->alias( fn() => $this->current_post_id );
+		Functions\when( 'get_current_blog_id' )->alias( fn() => $this->current_blog_id );
 	}
 
 	protected function tearDown() : void {
@@ -63,7 +68,8 @@ class HooksTest extends TestCase {
 
 		bootstrap();
 
-		$this->assertSame( 99, has_filter( 'the_content', 'HM\Relative_Headings\relevel_content' ) );
+		// Priority 8 runs before do_blocks (9), so the filter sees the author's HTML and not what blocks rendered.
+		$this->assertSame( 8, has_filter( 'the_content', 'HM\Relative_Headings\relevel_content' ) );
 	}
 
 	public function testContentIsUnchangedWhenNoTitleIsRecordedAndFilterIsNotSet(): void {
@@ -156,7 +162,7 @@ class HooksTest extends TestCase {
 		$this->current_post_id = 99;
 		$this->render_title( [ 'level' => 3 ], 7 );
 
-		$this->assertSame( [ 7 => 3 ], title_levels() );
+		$this->assertSame( [ '1:7' => 3 ], title_levels() );
 		$this->current_post_id = 7;
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
 	}
@@ -167,7 +173,7 @@ class HooksTest extends TestCase {
 		$this->current_post_id = 12;
 		$this->render_title( [ 'level' => 3 ], null );
 
-		$this->assertSame( [ 12 => 3 ], title_levels() );
+		$this->assertSame( [ '1:12' => 3 ], title_levels() );
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
 	}
 
@@ -182,7 +188,7 @@ class HooksTest extends TestCase {
 	public function testMissingInstanceFallsBackToTheCurrentPost(): void {
 		record_title_level( '<h2>Title</h2>', [ 'blockName' => 'core/post-title', 'attrs' => [ 'level' => 3 ] ], null );
 
-		$this->assertSame( [ 7 => 3 ], title_levels() );
+		$this->assertSame( [ '1:7' => 3 ], title_levels() );
 	}
 
 	public function testLevelRecordedForAnotherPostIsNotUsed(): void {
@@ -192,6 +198,19 @@ class HooksTest extends TestCase {
 
 		// The body being filtered belongs to post 7, so post 8's title must not shift it.
 		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function testLevelRecordedOnAnotherBlogIsNotUsed(): void {
+		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
+
+		$this->render_title( [ 'level' => 6 ], 7 );
+
+		// Blog 2 has a post 7 of its own, which the title on blog 1 does not describe.
+		$this->current_blog_id = 2;
+		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
+
+		$this->current_blog_id = 1;
+		$this->assertSame( '<h6>A</h6>', relevel_content( '<h1>A</h1>' ) );
 	}
 
 	/**

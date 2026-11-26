@@ -34,7 +34,7 @@ already at the right level, is not changed.
 ## Install
 
 Add the plugin to your site's plugins directory and activate it. The plugin
-has no settings page.
+needs WordPress 6.5 or newer and has no settings page.
 
 ## Set the level for your theme
 
@@ -45,7 +45,9 @@ level 2, which is the block's default.
 
 Each post's content sits below that post's own title. This holds in query loops
 and next to an excerpt, and a title that belongs to another post on the page
-does not change it.
+does not change it. One case does: when a template has no Post Title block for
+the post, and a Query Loop earlier in the template lists that same post, the
+content takes the level of that loop's Post Title block.
 
 Classic themes are not supported. A classic theme prints its title with
 template code, so the plugin cannot read the title's level.
@@ -75,9 +77,17 @@ the result between 1 and 6.
   original levels with no data change.
 - **Comments.** Comment text does not pass through the content filter that the
   plugin uses, so comments are not affected.
-- **Code, scripts and comments in the content.** The plugin neither counts nor
-  changes headings inside `<pre>` blocks, scripts, styles, text areas and HTML
-  comments.
+- **Headings that blocks and shortcodes print.** The plugin changes the
+  headings that you wrote in the content, before blocks and shortcodes in it
+  render. A heading that a Query Loop, Latest Posts block, table of contents or
+  shortcode prints keeps its level, and a title that such a block prints for
+  the same post does not change the level of the content around it.
+- **Text that only looks like a heading.** Headings inside HTML comments,
+  scripts, styles and text areas, in attribute values, and in custom elements
+  such as `<h1-card>` are not headings, so the plugin leaves them as they are.
+  Code that you show as text, such as `&lt;h1&gt;` in a paragraph, is also safe.
+  A real `<h1>` tag inside a `<pre>` block is a heading, so the plugin changes
+  it.
 
 ## Development
 

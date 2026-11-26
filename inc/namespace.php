@@ -8,46 +8,50 @@
 namespace HM\Relative_Headings;
 
 /**
- * Matches the opening and closing tags of h1-h6 and skips the spans where a heading tag is not a heading.
- *
- * A tag name ends at whitespace, `/` or `>`, so `<h1-card>` is not a heading. HTML comments and the
- * script, style, textarea and pre elements are matched first and then discarded, so the heading
- * match never starts inside them. The `i` flag makes the closing-tag backreference case-insensitive.
- */
-const HEADING_TAG = '#(?:<!--.*?-->|<(script|style|textarea|pre)(?=[\s/>])[^>]*>.*?</\1\s*>)(*SKIP)(*FAIL)'
-	. '|<(?<slash>/?)h(?<level>[1-6])(?=[\s/>])(?<attrs>[^>]*)>#is';
-
-/**
  * Re-levels a body's headings so its highest heading sits at $top.
  *
  * The shift is signed, so a body that is too deep moves up as well as one that
  * is too shallow moving down. Levels stay relative to each other, opening and
  * closing tags shift alike, attributes are kept, and levels clamp to 1-6.
- * Lookalikes such as headings inside comments or `pre` are neither counted nor changed.
+ * Only tags that an HTML parser reads as headings count, so lookalikes such as
+ * headings inside comments, attribute values or scripts are neither counted nor changed.
+ * Only opening tags set the shift, so a stray closing tag does not.
+ *
+ * An unclosed script, style, textarea or comment hides the rest of the body from
+ * the parser, as it does from a browser, so the headings before it are changed and the rest is kept.
  *
  * @param string $html The body HTML, at the author's literal levels.
  * @param int    $top  The level the highest heading should occupy.
  * @return string The HTML with its headings re-levelled.
  */
 function anchor_headings( string $html, int $top ): string {
-	// A failed match (false) returns the body as it is, like no headings (0).
-	if ( ! preg_match_all( HEADING_TAG, $html, $matches ) ) {
+	$levels = [];
+	$scan   = new Heading_Processor( $html );
+	while ( $scan->next_tag() ) {
+		$level = $scan->heading_level();
+		if ( $level !== null ) {
+			$levels[] = $level;
+		}
+	}
+
+	if ( ! $levels ) {
 		return $html;
 	}
 
-	$shift = $top - (int) min( $matches['level'] );
+	$shift = $top - min( $levels );
 	if ( $shift === 0 ) {
 		return $html;
 	}
 
-	return preg_replace_callback(
-		HEADING_TAG,
-		static function ( array $tag ) use ( $shift ): string {
-			$level = max( 1, min( 6, (int) $tag['level'] + $shift ) );
-			return '<' . $tag['slash'] . 'h' . $level . $tag['attrs'] . '>';
-		},
-		$html
-	) ?? $html;
+	$processor = new Heading_Processor( $html );
+	while ( $processor->next_tag( [ 'tag_closers' => 'visit' ] ) ) {
+		$level = $processor->heading_level();
+		if ( $level !== null ) {
+			$processor->set_heading_level( max( 1, min( 6, $level + $shift ) ) );
+		}
+	}
+
+	return $processor->get_updated_html();
 }
 
 /**
@@ -55,17 +59,20 @@ function anchor_headings( string $html, int $top ): string {
  */
 function bootstrap(): void {
 	add_filter( 'render_block', __NAMESPACE__ . '\\record_title_level', 10, 3 );
-	add_filter( 'the_content', __NAMESPACE__ . '\\relevel_content', 99 );
+	// Before do_blocks (9), so the filter sees only the author's HTML and not the headings that blocks in it render.
+	add_filter( 'the_content', __NAMESPACE__ . '\\relevel_content', 8 );
 }
 
 /**
- * Reads or replaces the title levels recorded for this request, keyed by post ID.
+ * Reads or replaces the title levels recorded for this request, keyed by blog and post ID.
+ *
+ * A post ID is only unique within one site of a multisite network.
  *
  * Block templates render a post's title block before its post content block, so
  * the post's title level is known by the time its body is filtered.
  *
- * @param array<int,int>|null $replace Levels to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
- * @return array<int,int> The stored levels.
+ * @param array<string,int>|null $replace Levels to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
+ * @return array<string,int> The stored levels, keyed `<blog ID>:<post ID>`.
  */
 function title_levels( ?array $replace = null ): array {
 	static $stored = [];
@@ -75,6 +82,16 @@ function title_levels( ?array $replace = null ): array {
 	}
 
 	return $stored;
+}
+
+/**
+ * Gets the key under which a post's title level is stored.
+ *
+ * @param int $post_id The post ID on the current blog.
+ * @return string The key.
+ */
+function title_key( int $post_id ): string {
+	return get_current_blog_id() . ':' . $post_id;
 }
 
 /**
@@ -97,7 +114,7 @@ function record_title_level( $block_content, array $block, $instance = null ) {
 	$level   = (int) ( $block['attrs']['level'] ?? 2 );
 	$post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
 	if ( $level > 0 && $post_id > 0 ) {
-		title_levels( [ $post_id => $level ] + title_levels() );
+		title_levels( [ title_key( $post_id ) => $level ] + title_levels() );
 	}
 
 	return $block_content;
@@ -119,7 +136,7 @@ function relevel_content( $content ) {
 		return $content;
 	}
 
-	$level = title_levels()[ (int) get_the_ID() ] ?? null;
+	$level = title_levels()[ title_key( (int) get_the_ID() ) ] ?? null;
 
 	if ( $level === null ) {
 		$filtered = apply_filters( 'hm_relative_headings_top_level', null );

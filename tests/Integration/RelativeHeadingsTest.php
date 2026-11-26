@@ -71,10 +71,10 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A Query Loop that prints only the titles of posts, at the given title level.
+	 * A Query Loop that prints only the titles of posts of a type, at the given title level.
 	 */
-	private function title_loop( int $level ): string {
-		return '<!-- wp:query {"queryId":1,"query":{"perPage":2,"postType":"post","inherit":false}} -->'
+	private function title_loop( int $level, string $post_type = 'post' ): string {
+		return '<!-- wp:query {"queryId":1,"query":{"perPage":2,"postType":"' . $post_type . '","inherit":false}} -->'
 			. '<div class="wp-block-query"><!-- wp:post-template -->'
 			. '<!-- wp:post-title {"level":' . $level . '} /-->'
 			. '<!-- /wp:post-template --></div><!-- /wp:query -->';
@@ -116,7 +116,28 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /-->' );
 
 		$this->assertStringContainsString( 'wp-block-post-template', $html, 'The inner loop must have rendered.' );
-		// Only the outer heading is asserted: the inner posts' own bodies being shifted twice is a known limitation.
 		$this->assertStringContainsString( '<h2>Outer heading</h2>', $html );
+		// The filter runs before the blocks in the body render, so it never sees the loop's titles.
+		$this->assertSame( 2, substr_count( $html, '<h3 class="wp-block-post-title">' ) );
+	}
+
+	public function testQueryLoopInsideTheBodyThatListsTheSamePostKeepsTheMainTitleLevel(): void {
+		// The only page, so the loop of pages lists the outer post itself and prints a second title for it.
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_title'   => 'Outer title',
+				'post_content' => '<h1>Outer heading</h1><p>Text</p>' . $this->title_loop( 3, 'page' ),
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '>Outer title</h1>', $html );
+		$this->assertStringContainsString( '<h3 class="wp-block-post-title">Outer title</h3>', $html, 'The loop must list the outer post.' );
+		$this->assertStringContainsString( '<h2>Outer heading</h2>', $html );
+		$this->assertSame( 1, substr_count( $html, '<h3 class="wp-block-post-title">' ), 'The loop title is not re-levelled.' );
 	}
 }

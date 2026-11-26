@@ -100,10 +100,63 @@ class AnchorHeadingsTest extends TestCase {
 			'script with attributes' => [ '<SCRIPT type="text/html"><h1>Draft</h1></SCRIPT>' ],
 			'style'                  => [ '<style>/* <h1>Draft</h1> */</style>' ],
 			'textarea'               => [ '<textarea><h1>Draft</h1></textarea>' ],
-			'pre'                    => [ '<pre class="code"><h1>Draft</h1></pre>' ],
-			'pre uppercase'          => [ '<PRE><H1>Draft</H1></PRE>' ],
 			'custom element'         => [ '<h1-card>Draft</h1-card>' ],
+			'attribute value'        => [ '<div data-x="<h1>">x</div>' ],
+			'attribute value with >' => [ '<div data-x="a > <h1>">x</div>' ],
+			'bogus comment'          => [ '</ h1>' ],
 		];
+	}
+
+	/**
+	 * An unclosed script or comment runs to the end of the document in an HTML parser, so nothing after it is a tag.
+	 *
+	 * The headings before it are still re-levelled, and the rest is returned as it was.
+	 *
+	 * @dataProvider unclosedTokens
+	 */
+	public function testUnclosedTokenHidesTheRestAndKeepsItByteForByte( string $unclosed ): void {
+		$this->assertSame(
+			'<h3>Real</h3>' . $unclosed,
+			anchor_headings( '<h2>Real</h2>' . $unclosed, 3 )
+		);
+		// Nothing after the unclosed token counts, so the body with only an unclosed token has no headings.
+		$this->assertSame( $unclosed, anchor_headings( $unclosed, 3 ) );
+	}
+
+	public function unclosedTokens() : array {
+		return [
+			'script'        => [ '<script><h1>Draft</h1>' ],
+			'style'         => [ '<style><h1>Draft</h1>' ],
+			'textarea'      => [ '<textarea><h1>Draft</h1>' ],
+			'comment'       => [ '<!-- <h1>Draft</h1>' ],
+			'truncated tag' => [ '<h1 class="x' ],
+		];
+	}
+
+	public function testHeadingsInsidePreAreChanged(): void {
+		$this->assertSame( '<pre><h3>A</h3></pre>', anchor_headings( '<pre><h1>A</h1></pre>', 3 ) );
+	}
+
+	public function testRenamingKeepsTheTagNameCase(): void {
+		$this->assertSame( '<H3>A</H3><h4>B</H4>', anchor_headings( '<H1>A</H1><h2>B</H2>', 3 ) );
+	}
+
+	public function testTagsWithWhitespaceBeforeTheBracketAreRenamed(): void {
+		$this->assertSame(
+			"<h3 >A</h3 ><h4\nid=\"x\">B</h4\n>",
+			anchor_headings( "<h1 >A</h1 ><h2\nid=\"x\">B</h2\n>", 3 )
+		);
+	}
+
+	public function testStrayClosingTagDoesNotSetTheShift(): void {
+		// The h2 opener sets the shift to +1. The stray closer shifts with it but does not set it (that would be h1, shift +2).
+		$this->assertSame( '</h2><h3>A</h3>', anchor_headings( '</h1><h2>A</h2>', 3 ) );
+		// The only opener is already at the top, so nothing changes.
+		$this->assertSame( '</h1><h3>A</h3>', anchor_headings( '</h1><h3>A</h3>', 3 ) );
+	}
+
+	public function testBodyWithOnlyStrayClosingTagsIsUnchanged(): void {
+		$this->assertSame( '</h1>', anchor_headings( '</h1>', 3 ) );
 	}
 
 	public function testReturnsEmptyStringUnchanged(): void {

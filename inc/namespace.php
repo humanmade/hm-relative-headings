@@ -8,33 +8,43 @@
 namespace HM\Relative_Headings;
 
 /**
+ * Matches the opening and closing tags of h1-h6 and skips the spans where a heading tag is not a heading.
+ *
+ * A tag name ends at whitespace, `/` or `>`, so `<h1-card>` is not a heading. HTML comments and the
+ * script, style, textarea and pre elements are matched first and then discarded, so the heading
+ * match never starts inside them. The `i` flag makes the closing-tag backreference case-insensitive.
+ */
+const HEADING_TAG = '#(?:<!--.*?-->|<(script|style|textarea|pre)(?=[\s/>])[^>]*>.*?</\1\s*>)(*SKIP)(*FAIL)'
+	. '|<(?<slash>/?)h(?<level>[1-6])(?=[\s/>])(?<attrs>[^>]*)>#is';
+
+/**
  * Re-levels a body's headings so its highest heading sits at $top.
  *
  * The shift is signed, so a body that is too deep moves up as well as one that
  * is too shallow moving down. Levels stay relative to each other, opening and
  * closing tags shift alike, attributes are kept, and levels clamp to 1-6.
+ * Lookalikes such as headings inside comments or `pre` are neither counted nor changed.
  *
  * @param string $html The body HTML, at the author's literal levels.
  * @param int    $top  The level the highest heading should occupy.
  * @return string The HTML with its headings re-levelled.
  */
 function anchor_headings( string $html, int $top ): string {
-	preg_match_all( '#<h([1-6])\b#i', $html, $matches );
-	$levels = array_map( 'intval', $matches[1] );
-	if ( $levels === [] ) {
+	// A failed match (false) returns the body as it is, like no headings (0).
+	if ( ! preg_match_all( HEADING_TAG, $html, $matches ) ) {
 		return $html;
 	}
 
-	$shift = $top - min( $levels );
+	$shift = $top - (int) min( $matches['level'] );
 	if ( $shift === 0 ) {
 		return $html;
 	}
 
 	return preg_replace_callback(
-		'#<(/?)h([1-6])\b([^>]*)>#i',
+		HEADING_TAG,
 		static function ( array $tag ) use ( $shift ): string {
-			$level = max( 1, min( 6, (int) $tag[2] + $shift ) );
-			return '<' . $tag[1] . 'h' . $level . $tag[3] . '>';
+			$level = max( 1, min( 6, (int) $tag['level'] + $shift ) );
+			return '<' . $tag['slash'] . 'h' . $level . $tag['attrs'] . '>';
 		},
 		$html
 	) ?? $html;
@@ -44,57 +54,59 @@ function anchor_headings( string $html, int $top ): string {
  * Hooks the plugin into WordPress.
  */
 function bootstrap(): void {
-	add_filter( 'render_block_data', __NAMESPACE__ . '\\record_title_level' );
+	add_filter( 'render_block', __NAMESPACE__ . '\\record_title_level', 10, 3 );
 	add_filter( 'the_content', __NAMESPACE__ . '\\relevel_content', 99 );
 }
 
 /**
- * Reads or writes the level of the post title block rendered before the body.
+ * Reads or replaces the title levels recorded for this request, keyed by post ID.
  *
- * Block templates render the title block before the post content block, so
- * the title's level is known by the time the body is filtered. The level
- * stays stored for the rest of the request until another title block replaces it.
+ * Block templates render a post's title block before its post content block, so
+ * the post's title level is known by the time its body is filtered.
  *
- * @param int|null $level Level to store when $write is true. Null clears it, which tests use to reset.
- * @param bool     $write Whether to store $level.
- * @return int|null The stored level, or null when none is stored.
+ * @param array<int,int>|null $replace Levels to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
+ * @return array<int,int> The stored levels.
  */
-function title_level( ?int $level = null, bool $write = false ): ?int {
-	static $stored = null;
+function title_levels( ?array $replace = null ): array {
+	static $stored = [];
 
-	if ( $write ) {
-		$stored = $level;
+	if ( $replace !== null ) {
+		$stored = $replace;
 	}
 
 	return $stored;
 }
 
 /**
- * Records the level of a post title block before it renders.
+ * Records the level of a post title block that printed something.
  *
- * A level of 0 means the title renders as a paragraph, so it records nothing.
+ * Runs after the block rendered, so a title that printed nothing, or that
+ * printed a paragraph (level 0), records nothing.
  *
- * @param array $parsed_block The block about to render.
- * @return array The block, unchanged.
+ * @param string|mixed   $block_content The rendered block HTML.
+ * @param array          $block         The parsed block.
+ * @param \WP_Block|null $instance      The block instance, whose context holds the post ID.
+ * @return string|mixed The block HTML, unchanged.
  */
-function record_title_level( array $parsed_block ): array {
-	if ( ( $parsed_block['blockName'] ?? '' ) !== 'core/post-title' ) {
-		return $parsed_block;
+function record_title_level( $block_content, array $block, $instance = null ) {
+	if ( ( $block['blockName'] ?? '' ) !== 'core/post-title' || ! is_string( $block_content ) || trim( $block_content ) === '' ) {
+		return $block_content;
 	}
 
 	// The block's own default is 2 when it has no `level` attribute.
-	$level = (int) ( $parsed_block['attrs']['level'] ?? 2 );
-	if ( $level > 0 ) {
-		title_level( $level, true );
+	$level   = (int) ( $block['attrs']['level'] ?? 2 );
+	$post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+	if ( $level > 0 && $post_id > 0 ) {
+		title_levels( [ $post_id => $level ] + title_levels() );
 	}
 
-	return $parsed_block;
+	return $block_content;
 }
 
 /**
  * Re-levels the headings in a post body to sit below the post title.
  *
- * The title level recorded earlier in the request is reused for every body.
+ * The body is re-levelled to one below the title level recorded for its own post.
  * With none recorded, the `hm_relative_headings_top_level` filter supplies the
  * level, and a non-numeric result (the default is null) leaves the body as is.
  *
@@ -102,12 +114,12 @@ function record_title_level( array $parsed_block ): array {
  * @return string The body with its headings re-levelled.
  */
 function relevel_content( $content ) {
-	$level = title_level();
-
 	// An earlier filter may have returned a non-string, and a type error here would break the page.
 	if ( ! is_string( $content ) ) {
 		return $content;
 	}
+
+	$level = title_levels()[ (int) get_the_ID() ] ?? null;
 
 	if ( $level === null ) {
 		$filtered = apply_filters( 'hm_relative_headings_top_level', null );

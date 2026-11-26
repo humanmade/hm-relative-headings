@@ -9,13 +9,14 @@ namespace HM\Relative_Headings\Tests\Unit;
 
 use Brain\Monkey;
 use Brain\Monkey\Filters;
+use Brain\Monkey\Functions;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use PHPUnit\Framework\TestCase;
 
 use function HM\Relative_Headings\bootstrap;
 use function HM\Relative_Headings\record_title_level;
 use function HM\Relative_Headings\relevel_content;
-use function HM\Relative_Headings\title_level;
+use function HM\Relative_Headings\title_levels;
 
 class HooksTest extends TestCase {
 	use MockeryPHPUnitIntegration;
@@ -25,10 +26,15 @@ class HooksTest extends TestCase {
 	// What H2 renders from a Granola note with `#` and `##` headings.
 	private const GRANOLA = '<h1>Weekly sync</h1><p>Notes</p><h2>Actions</h2><ul><li>Ship it</li></ul>';
 
+	// The post that get_the_ID() reports, which is the post being rendered.
+	private int $current_post_id = 7;
+
 	protected function setUp() : void {
 		parent::setUp();
 		Monkey\setUp();
-		title_level( null, true );
+		title_levels( [] );
+		$this->current_post_id = 7;
+		Functions\when( 'get_the_ID' )->alias( fn() => $this->current_post_id );
 	}
 
 	protected function tearDown() : void {
@@ -36,17 +42,27 @@ class HooksTest extends TestCase {
 		parent::tearDown();
 	}
 
-	private function title_block( array $attrs ) : array {
-		return [
-			'blockName' => 'core/post-title',
-			'attrs'     => $attrs,
-		];
+	/**
+	 * Runs the render_block callback for a post title block that printed $html.
+	 *
+	 * @param array    $attrs   The block's attributes.
+	 * @param int|null $post_id The postId in the block's context, or null for no context.
+	 * @param mixed    $html    What the block printed.
+	 * @param string   $name    The block's name.
+	 * @return mixed What the callback returned.
+	 */
+	private function render_title( array $attrs, ?int $post_id = 7, $html = '<h2>Title</h2>', string $name = 'core/post-title' ) {
+		$instance = (object) [ 'context' => $post_id === null ? [] : [ 'postId' => $post_id ] ];
+
+		return record_title_level( $html, [ 'blockName' => $name, 'attrs' => $attrs ], $instance );
 	}
 
 	public function testBootstrapRegistersBothHooks(): void {
+		// The callback needs the block instance, which is the third argument.
+		Filters\expectAdded( 'render_block' )->once()->with( 'HM\Relative_Headings\record_title_level', 10, 3 );
+
 		bootstrap();
 
-		$this->assertSame( 10, has_filter( 'render_block_data', 'HM\Relative_Headings\record_title_level' ) );
 		$this->assertSame( 99, has_filter( 'the_content', 'HM\Relative_Headings\relevel_content' ) );
 	}
 
@@ -66,7 +82,7 @@ class HooksTest extends TestCase {
 	public function testRecordedTitleLevelSetsTopOneBelow(): void {
 		Filters\expectApplied( self::FILTER )->never();
 
-		record_title_level( $this->title_block( [ 'level' => 3 ] ) );
+		$this->render_title( [ 'level' => 3 ] );
 
 		$this->assertSame(
 			'<h4>Weekly sync</h4><p>Notes</p><h5>Actions</h5><ul><li>Ship it</li></ul>',
@@ -77,7 +93,7 @@ class HooksTest extends TestCase {
 	public function testMissingLevelAttributeCountsAsTwo(): void {
 		Filters\expectApplied( self::FILTER )->never();
 
-		record_title_level( $this->title_block( [] ) );
+		$this->render_title( [] );
 
 		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
 	}
@@ -85,32 +101,97 @@ class HooksTest extends TestCase {
 	public function testLevelZeroRecordsNothingAndFallsBackToFilter(): void {
 		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
 
-		record_title_level( $this->title_block( [ 'level' => 0 ] ) );
+		$this->render_title( [ 'level' => 0 ] );
 
 		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
 	}
 
 	public function testTitleLevelSixClampsTopToSix(): void {
-		record_title_level( $this->title_block( [ 'level' => 6 ] ) );
+		$this->render_title( [ 'level' => 6 ] );
 
 		$this->assertSame( '<h6>A</h6>', relevel_content( '<h1>A</h1>' ) );
 	}
 
 	public function testOtherBlocksAreNotRecorded(): void {
-		record_title_level(
-			[
-				'blockName' => 'core/heading',
-				'attrs'     => [ 'level' => 4 ],
-			]
-		);
+		$this->render_title( [ 'level' => 4 ], 7, '<h4>Heading</h4>', 'core/heading' );
 
-		$this->assertNull( title_level() );
+		$this->assertSame( [], title_levels() );
 	}
 
-	public function testRecordTitleLevelReturnsBlockDataUnchanged(): void {
-		$block = $this->title_block( [ 'level' => 1 ] );
+	public function testRecordTitleLevelReturnsBlockContentUnchanged(): void {
+		$html = '<h1 class="wp-block-post-title">Title</h1>';
 
-		$this->assertSame( $block, record_title_level( $block ) );
+		$this->assertSame( $html, $this->render_title( [ 'level' => 1 ], 7, $html ) );
+	}
+
+	public function testRecordTitleLevelReturnsNonStringContentUnchanged(): void {
+		$this->assertNull( $this->render_title( [ 'level' => 1 ], 7, null ) );
+		$this->assertSame( [], title_levels() );
+	}
+
+	/**
+	 * A title that printed nothing, such as a post with no title, must not claim the post's level.
+	 *
+	 * @dataProvider emptyTitleOutput
+	 */
+	public function testTitleThatPrintedNothingRecordsNothing( string $html ): void {
+		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
+
+		$this->render_title( [ 'level' => 1 ], 7, $html );
+
+		$this->assertSame( [], title_levels() );
+		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function emptyTitleOutput() : array {
+		return [
+			'empty'      => [ '' ],
+			'whitespace' => [ " \n\t" ],
+		];
+	}
+
+	public function testLevelIsRecordedAgainstTheBlocksPostNotTheCurrentPost(): void {
+		Filters\expectApplied( self::FILTER )->never();
+
+		$this->current_post_id = 99;
+		$this->render_title( [ 'level' => 3 ], 7 );
+
+		$this->assertSame( [ 7 => 3 ], title_levels() );
+		$this->current_post_id = 7;
+		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function testMissingContextFallsBackToTheCurrentPost(): void {
+		Filters\expectApplied( self::FILTER )->never();
+
+		$this->current_post_id = 12;
+		$this->render_title( [ 'level' => 3 ], null );
+
+		$this->assertSame( [ 12 => 3 ], title_levels() );
+		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function testMissingContextAndNoCurrentPostRecordsNothing(): void {
+		$this->current_post_id = 0;
+
+		$this->render_title( [ 'level' => 3 ], null );
+
+		$this->assertSame( [], title_levels() );
+	}
+
+	public function testMissingInstanceFallsBackToTheCurrentPost(): void {
+		record_title_level( '<h2>Title</h2>', [ 'blockName' => 'core/post-title', 'attrs' => [ 'level' => 3 ] ], null );
+
+		$this->assertSame( [ 7 => 3 ], title_levels() );
+	}
+
+	public function testLevelRecordedForAnotherPostIsNotUsed(): void {
+		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
+
+		$this->render_title( [ 'level' => 6 ], 8 );
+
+		// The body being filtered belongs to post 7, so post 8's title must not shift it.
+		$this->assertSame( '<h3>A</h3>', relevel_content( '<h1>A</h1>' ) );
 	}
 
 	/**
@@ -130,18 +211,27 @@ class HooksTest extends TestCase {
 		];
 	}
 
-	public function testRecordedLevelIsReusedForLaterBodies(): void {
+	public function testRecordedLevelIsReusedForLaterBodiesOfTheSamePost(): void {
 		Filters\expectApplied( self::FILTER )->never();
 
-		record_title_level( $this->title_block( [ 'level' => 3 ] ) );
+		$this->render_title( [ 'level' => 3 ] );
 
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
 		$this->assertSame( '<h4>B</h4>', relevel_content( '<h1>B</h1>' ) );
 	}
 
-	public function testLaterTitleBlockReplacesRecordedLevel(): void {
-		record_title_level( $this->title_block( [ 'level' => 3 ] ) );
-		record_title_level( $this->title_block( [ 'level' => 1 ] ) );
+	public function testEachPostUsesItsOwnTitleLevel(): void {
+		$this->render_title( [ 'level' => 3 ], 7 );
+		$this->render_title( [ 'level' => 1 ], 8 );
+
+		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+		$this->current_post_id = 8;
+		$this->assertSame( '<h2>A</h2>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function testLaterTitleBlockForTheSamePostReplacesRecordedLevel(): void {
+		$this->render_title( [ 'level' => 3 ] );
+		$this->render_title( [ 'level' => 1 ] );
 
 		$this->assertSame( '<h2>A</h2>', relevel_content( '<h1>A</h1>' ) );
 	}

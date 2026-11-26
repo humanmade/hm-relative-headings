@@ -26,8 +26,10 @@ renders as:
 
 The plugin also moves headings up. If every heading in the content is too
 deep, such as `<h4>` under an `<h2>` title, the highest one moves up to
-`<h3>`. Levels stay between `<h1>` and `<h6>`. Content with no headings, or
-with headings that are already at the right level, is not changed.
+`<h3>`. Levels stay between `<h1>` and `<h6>`, so headings that a shift pushes
+past `<h6>` merge into `<h6>`, and a very deep outline loses the distinction
+between its lowest levels. Content with no headings, or with headings that are
+already at the right level, is not changed.
 
 ## Install
 
@@ -41,16 +43,19 @@ block that renders before the Post Content block. A title at level 2 puts the
 content's highest heading at `<h3>`. A Post Title block with no level counts as
 level 2, which is the block's default.
 
+Each post's content sits below that post's own title. This holds in query loops
+and next to an excerpt, and a title that belongs to another post on the page
+does not change it.
+
 Classic themes are not supported. A classic theme prints its title with
 template code, so the plugin cannot read the title's level.
 
-When no Post Title block rendered, for example in REST API responses or on a
-headless front end such as H2, the plugin leaves the content unchanged. To
-re-level it, set the level with the `hm_relative_headings_top_level` filter.
-The same applies to a Post Title block set to "paragraph".
-
-The plugin reuses the title level it finds for the rest of the request, so an
-excerpt or several posts in a loop do not need it again.
+When no Post Title block rendered for a post, the plugin leaves its content
+unchanged. This happens in REST API responses, on a headless front end such as
+H2, in a block theme template that has no Post Title block, and when the Post
+Title block is set to "paragraph" or has an empty title. To re-level the
+content in these cases, set the level with the `hm_relative_headings_top_level`
+filter.
 
 To set the level for a front end whose post title is an `<h2>`, return 3:
 
@@ -70,6 +75,9 @@ the result between 1 and 6.
   original levels with no data change.
 - **Comments.** Comment text does not pass through the content filter that the
   plugin uses, so comments are not affected.
+- **Code, scripts and comments in the content.** The plugin neither counts nor
+  changes headings inside `<pre>` blocks, scripts, styles, text areas and HTML
+  comments.
 
 ## Development
 

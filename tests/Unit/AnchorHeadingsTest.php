@@ -74,6 +74,38 @@ class AnchorHeadingsTest extends TestCase {
 		$this->assertSame( $html, anchor_headings( $html, 3 ) );
 	}
 
+	/**
+	 * Each lookalike holds a heading tag that would set the shift to h1 and be rewritten if it counted.
+	 *
+	 * The real h2 beside it proves the lookalike was ignored, because the real heading moves to h3 only.
+	 *
+	 * @dataProvider lookalikes
+	 */
+	public function testLookalikesAreIgnoredAndKeptByteForByte( string $lookalike ): void {
+		$this->assertSame(
+			$lookalike . '<h3>Real</h3>',
+			anchor_headings( $lookalike . '<h2>Real</h2>', 3 )
+		);
+		$this->assertSame(
+			'<h3>Real</h3>' . $lookalike,
+			anchor_headings( '<h2>Real</h2>' . $lookalike, 3 )
+		);
+	}
+
+	public function lookalikes() : array {
+		return [
+			'comment'                => [ '<!-- <h1>Draft</h1> -->' ],
+			'multi-line comment'     => [ "<!--\n<h1>Draft</h1>\n-->" ],
+			'script'                 => [ '<script>var s = "<h1>Draft</h1>";</script>' ],
+			'script with attributes' => [ '<SCRIPT type="text/html"><h1>Draft</h1></SCRIPT>' ],
+			'style'                  => [ '<style>/* <h1>Draft</h1> */</style>' ],
+			'textarea'               => [ '<textarea><h1>Draft</h1></textarea>' ],
+			'pre'                    => [ '<pre class="code"><h1>Draft</h1></pre>' ],
+			'pre uppercase'          => [ '<PRE><H1>Draft</H1></PRE>' ],
+			'custom element'         => [ '<h1-card>Draft</h1-card>' ],
+		];
+	}
+
 	public function testReturnsEmptyStringUnchanged(): void {
 		$this->assertSame( '', anchor_headings( '', 3 ) );
 	}

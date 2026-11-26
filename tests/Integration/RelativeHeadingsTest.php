@@ -14,7 +14,7 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 
 	public function set_up(): void {
 		parent::set_up();
-		\HM\Relative_Headings\title_level( null, true );
+		\HM\Relative_Headings\title_levels( [] );
 	}
 
 	public function testBodyStartsOneLevelBelowTheTitleBlockInsideAGroup(): void {
@@ -68,5 +68,55 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 
 		$this->assertStringContainsString( '<h4>Weekly sync</h4>', $html );
 		$this->assertStringNotContainsString( '<h1>Weekly', $html );
+	}
+
+	/**
+	 * A Query Loop that prints only the titles of posts, at the given title level.
+	 */
+	private function title_loop( int $level ): string {
+		return '<!-- wp:query {"queryId":1,"query":{"perPage":2,"postType":"post","inherit":false}} -->'
+			. '<div class="wp-block-query"><!-- wp:post-template -->'
+			. '<!-- wp:post-title {"level":' . $level . '} /-->'
+			. '<!-- /wp:post-template --></div><!-- /wp:query -->';
+	}
+
+	public function testHeaderQueryLoopOfOtherPostsDoesNotShiftAPageWithoutATitleBlock(): void {
+		self::factory()->post->create_many( 2, [ 'post_type' => 'post' ] );
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_content' => self::BODY,
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		// The loop prints the other posts' titles at level 6, then the page body renders with no title block of its own.
+		$loop = do_blocks( $this->title_loop( 6 ) );
+		$html = do_blocks( '<!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '</h6>', $loop );
+		$this->assertStringContainsString( '<h1>Weekly sync</h1>', $html );
+		$this->assertStringContainsString( '<h2>Actions</h2>', $html );
+	}
+
+	public function testQueryLoopInsideTheBodyDoesNotChangeTheOuterBodyLevel(): void {
+		self::factory()->post->create_many( 2, [ 'post_type' => 'post' ] );
+		// A page, so the loop of posts does not list the outer post and give it a second title.
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_title'   => 'Outer title',
+				'post_content' => '<h1>Outer heading</h1><p>Text</p>' . $this->title_loop( 3 ),
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( 'wp-block-post-template', $html, 'The inner loop must have rendered.' );
+		// Only the outer heading is asserted: the inner posts' own bodies being shifted twice is a known limitation.
+		$this->assertStringContainsString( '<h2>Outer heading</h2>', $html );
 	}
 }

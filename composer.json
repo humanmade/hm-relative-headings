@@ -27,7 +27,10 @@
 			"@test:integration"
 		],
 		"test:unit": "phpunit --testsuite unit",
-		"test:integration": "bin/test-integration.sh"
+		"test:integration": [
+			"Composer\\Config::disableProcessTimeout",
+			"bin/test-integration.sh"
+		]
 	},
 	"config": {
 		"allow-plugins": {

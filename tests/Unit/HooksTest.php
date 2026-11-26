@@ -50,12 +50,12 @@ class HooksTest extends TestCase {
 		$this->assertSame( 99, has_filter( 'the_content', 'HM\Relative_Headings\relevel_content' ) );
 	}
 
-	public function testFilterDefaultsToTwoWhenNoTitleIsRecorded(): void {
-		$this->assertSame( '<h2>A</h2>', relevel_content( '<h1>A</h1>' ) );
+	public function testContentIsUnchangedWhenNoTitleIsRecordedAndFilterIsNotSet(): void {
+		$this->assertSame( self::GRANOLA, relevel_content( self::GRANOLA ) );
 	}
 
 	public function testFilterValueIsUsedWhenNoTitleIsRecorded(): void {
-		Filters\expectApplied( self::FILTER )->once()->with( 2 )->andReturn( 3 );
+		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
 
 		$this->assertSame(
 			'<h3>Weekly sync</h3><p>Notes</p><h4>Actions</h4><ul><li>Ship it</li></ul>',
@@ -83,7 +83,7 @@ class HooksTest extends TestCase {
 	}
 
 	public function testLevelZeroRecordsNothingAndFallsBackToFilter(): void {
-		Filters\expectApplied( self::FILTER )->once()->with( 2 )->andReturn( 3 );
+		Filters\expectApplied( self::FILTER )->once()->with( null )->andReturn( 3 );
 
 		record_title_level( $this->title_block( [ 'level' => 0 ] ) );
 
@@ -130,11 +130,19 @@ class HooksTest extends TestCase {
 		];
 	}
 
-	public function testRecordedLevelClearsAfterOneBody(): void {
+	public function testRecordedLevelIsReusedForLaterBodies(): void {
+		Filters\expectApplied( self::FILTER )->never();
+
 		record_title_level( $this->title_block( [ 'level' => 3 ] ) );
 
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
-		$this->assertNull( title_level() );
+		$this->assertSame( '<h4>B</h4>', relevel_content( '<h1>B</h1>' ) );
+	}
+
+	public function testLaterTitleBlockReplacesRecordedLevel(): void {
+		record_title_level( $this->title_block( [ 'level' => 3 ] ) );
+		record_title_level( $this->title_block( [ 'level' => 1 ] ) );
+
 		$this->assertSame( '<h2>A</h2>', relevel_content( '<h1>A</h1>' ) );
 	}
 

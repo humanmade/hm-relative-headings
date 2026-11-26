@@ -52,9 +52,10 @@ function bootstrap(): void {
  * Reads or writes the level of the post title block rendered before the body.
  *
  * Block templates render the title block before the post content block, so
- * the title's level is known by the time the body is filtered.
+ * the title's level is known by the time the body is filtered. The level
+ * stays stored for the rest of the request until another title block replaces it.
  *
- * @param int|null $level Level to store when $write is true. Null clears it.
+ * @param int|null $level Level to store when $write is true. Null clears it, which tests use to reset.
  * @param bool     $write Whether to store $level.
  * @return int|null The stored level, or null when none is stored.
  */
@@ -93,23 +94,31 @@ function record_title_level( array $parsed_block ): array {
 /**
  * Re-levels the headings in a post body to sit below the post title.
  *
+ * The title level recorded earlier in the request is reused for every body.
+ * With none recorded, the `hm_relative_headings_top_level` filter supplies the
+ * level, and a non-numeric result (the default is null) leaves the body as is.
+ *
  * @param string $content The post body HTML.
  * @return string The body with its headings re-levelled.
  */
 function relevel_content( $content ) {
 	$level = title_level();
 
-	// Clear it so the next post in a query loop starts clean.
-	title_level( null, true );
-
 	// An earlier filter may have returned a non-string, and a type error here would break the page.
 	if ( ! is_string( $content ) ) {
 		return $content;
 	}
 
-	$top = $level === null
-		? (int) apply_filters( 'hm_relative_headings_top_level', 2 )
-		: $level + 1;
+	if ( $level === null ) {
+		$filtered = apply_filters( 'hm_relative_headings_top_level', null );
+		// Without a recorded title level or a site-set level, leave the content alone.
+		if ( ! is_numeric( $filtered ) ) {
+			return $content;
+		}
+		$top = (int) $filtered;
+	} else {
+		$top = $level + 1;
+	}
 
 	return anchor_headings( $content, max( 1, min( 6, $top ) ) );
 }

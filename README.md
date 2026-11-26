@@ -41,13 +41,18 @@ block that renders before the Post Content block. A title at level 2 puts the
 content's highest heading at `<h3>`. A Post Title block with no level counts as
 level 2, which is the block's default.
 
-Other themes, such as classic themes, give the plugin no title level to read.
-The same applies to the REST API and to a Post Title block set to "paragraph".
-In those cases the plugin uses the level that the `hm_relative_headings_top_level`
-filter returns. The default is 2, so the content's highest heading becomes
-`<h2>`.
+Classic themes are not supported. A classic theme prints its title with
+template code, so the plugin cannot read the title's level.
 
-To set the level for a theme whose post title is an `<h2>`, return 3:
+When no Post Title block rendered, for example in REST API responses or on a
+headless front end such as H2, the plugin leaves the content unchanged. To
+re-level it, set the level with the `hm_relative_headings_top_level` filter.
+The same applies to a Post Title block set to "paragraph".
+
+The plugin reuses the title level it finds for the rest of the request, so an
+excerpt or several posts in a loop do not need it again.
+
+To set the level for a front end whose post title is an `<h2>`, return 3:
 
 ```php
 add_filter( 'hm_relative_headings_top_level', function () {
@@ -55,8 +60,8 @@ add_filter( 'hm_relative_headings_top_level', function () {
 } );
 ```
 
-The filter takes one argument, the default level, and the plugin keeps the
-result between 1 and 6.
+The filter takes one argument, which is null by default, and the plugin keeps
+the result between 1 and 6.
 
 ## What the plugin does not change
 

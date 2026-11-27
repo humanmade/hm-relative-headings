@@ -38,16 +38,17 @@ needs WordPress 6.5 or newer and has no settings page.
 
 ## Set the level for your theme
 
-Block themes need no setup. The plugin reads the level of the Post Title
-block that renders before the Post Content block. A title at level 2 puts the
-content's highest heading at `<h3>`. A Post Title block with no level counts as
-level 2, which is the block's default.
+Block themes need no setup. The plugin reads the level of the heading that the
+Post Title block prints before the Post Content block, so a filter that changes
+the title's tag changes the level too. A title at level 2 puts the content's
+highest heading at `<h3>`. A Post Title block with no level counts as level 2,
+which is the block's default.
 
 Each post's content sits below that post's own title. This holds in query loops
 and next to an excerpt, and a title that belongs to another post on the page
-does not change it. One case does: when a template has no Post Title block for
-the post, and a Query Loop earlier in the template lists that same post, the
-content takes the level of that loop's Post Title block.
+does not change it. A Post Title block outside a Query Loop always sets the
+level for its post. A Query Loop that lists the same post sets the level only
+when the template has no such Post Title block for that post.
 
 Classic themes are not supported. A classic theme prints its title with
 template code, so the plugin cannot read the title's level.
@@ -67,8 +68,15 @@ add_filter( 'hm_relative_headings_top_level', function () {
 } );
 ```
 
-The filter takes one argument, which is null by default, and the plugin keeps
-the result between 1 and 6.
+The filter takes the level, which is null by default, and the ID of the post
+being rendered. The plugin keeps the result between 1 and 6. To set the level
+for pages only:
+
+```php
+add_filter( 'hm_relative_headings_top_level', function ( $level, $post_id ) {
+	return get_post_type( $post_id ) === 'page' ? 3 : $level;
+}, 10, 2 );
+```
 
 ## What the plugin does not change
 
@@ -88,6 +96,16 @@ the result between 1 and 6.
   Code that you show as text, such as `&lt;h1&gt;` in a paragraph, is also safe.
   A real `<h1>` tag inside a `<pre>` block is a heading, so the plugin changes
   it.
+
+## Limits
+
+- **Paged posts.** Content split with `<!--nextpage-->` is re-levelled one page
+  at a time, so the highest heading on each page sits below the title.
+- **Heading block settings.** The editor still shows the level that the author
+  chose for a Heading block, while the page shows the new level.
+- **Headings inside `<select>`, `<svg>` and shortcode attributes.** These still
+  count and change, because the plugin does not track which element a tag sits
+  in.
 
 ## Development
 

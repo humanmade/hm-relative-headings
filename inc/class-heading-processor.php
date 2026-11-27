@@ -9,11 +9,6 @@ namespace HM\Relative_Headings;
 
 /**
  * Walks the tags of an HTML string and renames h1-h6 tags in place.
- *
- * Core offers no way to rename a tag, so this class queues the replacement itself
- * through the protected `bookmarks` and `lexical_updates`, the members that core's
- * own WP_HTML_Processor extends the tag processor with. Needs WordPress 6.5 or newer,
- * where `WP_HTML_Text_Replacement` takes a length and `next_tag()` pauses on incomplete tokens.
  */
 class Heading_Processor extends \WP_HTML_Tag_Processor {
 	/**
@@ -28,7 +23,7 @@ class Heading_Processor extends \WP_HTML_Tag_Processor {
 	}
 
 	/**
-	 * Renames the current heading tag to another level, keeping the case of its `H` and its attributes.
+	 * Renames the current heading tag to another level, keeping its attributes.
 	 *
 	 * @param int $level The new level, 1-6.
 	 */
@@ -41,7 +36,7 @@ class Heading_Processor extends \WP_HTML_Tag_Processor {
 		$name_at = $this->bookmarks['heading']->start + ( $this->is_tag_closer() ? 2 : 1 );
 		$this->release_bookmark( 'heading' );
 
-		// The name is `h` plus the digit, so replace the digit only.
+		// Core has no rename method, so queue the replacement as WP_HTML_Processor does, changing only the digit.
 		$this->lexical_updates[] = new \WP_HTML_Text_Replacement( $name_at + 1, 1, (string) $level );
 	}
 }

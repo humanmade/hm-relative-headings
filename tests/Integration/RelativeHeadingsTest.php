@@ -140,4 +140,42 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<h2>Outer heading</h2>', $html );
 		$this->assertSame( 1, substr_count( $html, '<h3 class="wp-block-post-title">' ), 'The loop title is not re-levelled.' );
 	}
+
+	public function testQueryLoopInTheTemplateThatListsTheSamePostKeepsTheMainTitleLevel(): void {
+		// The only page, so the loop of pages lists the post itself and prints a second title for it.
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_title'   => 'Outer title',
+				'post_content' => self::BODY,
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /-->' . $this->title_loop( 3, 'page' ) . '<!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '<h3 class="wp-block-post-title">Outer title</h3>', $html, 'The loop must list the page.' );
+		$this->assertStringContainsString( '<h2>Weekly sync</h2>', $html );
+		$this->assertStringContainsString( '<h3>Actions</h3>', $html );
+	}
+
+	public function testBodyLevelFollowsTheTagThatABlockFilterChangedTheTitleTo(): void {
+		$post_id = self::factory()->post->create(
+			[
+				'post_title'   => 'Post title',
+				'post_content' => self::BODY,
+			]
+		);
+		$this->go_to( get_permalink( $post_id ) );
+		the_post();
+
+		add_filter( 'render_block_core/post-title', static fn( $html ) => str_replace( [ '<h1', '</h1>' ], [ '<h3', '</h3>' ], $html ) );
+
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '>Post title</h3>', $html );
+		$this->assertStringContainsString( '<h4>Weekly sync</h4>', $html );
+		$this->assertStringContainsString( '<h5>Actions</h5>', $html );
+	}
 }

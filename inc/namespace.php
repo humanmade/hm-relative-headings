@@ -10,16 +10,6 @@ namespace HM\Relative_Headings;
 /**
  * Re-levels a body's headings so its highest heading sits at $top.
  *
- * The shift is signed, so a body that is too deep moves up as well as one that
- * is too shallow moving down. Levels stay relative to each other, opening and
- * closing tags shift alike, attributes are kept, and levels clamp to 1-6.
- * Only tags that an HTML parser reads as headings count, so lookalikes such as
- * headings inside comments, attribute values or scripts are neither counted nor changed.
- * Only opening tags set the shift, so a stray closing tag does not.
- *
- * An unclosed script, style, textarea or comment hides the rest of the body from
- * the parser, as it does from a browser, so the headings before it are changed and the rest is kept.
- *
  * @param string $html The body HTML, at the author's literal levels.
  * @param int    $top  The level the highest heading should occupy.
  * @return string The HTML with its headings re-levelled.
@@ -27,6 +17,7 @@ namespace HM\Relative_Headings;
 function anchor_headings( string $html, int $top ): string {
 	$levels = [];
 	$scan   = new Heading_Processor( $html );
+	// By default next_tag() skips closing tags, so a stray closing tag does not set the shift.
 	while ( $scan->next_tag() ) {
 		$level = $scan->heading_level();
 		if ( $level !== null ) {
@@ -58,21 +49,20 @@ function anchor_headings( string $html, int $top ): string {
  * Hooks the plugin into WordPress.
  */
 function bootstrap(): void {
-	add_filter( 'render_block', __NAMESPACE__ . '\\record_title_level', 10, 3 );
+	// A Query Loop renders its titles between these two hooks, and core gives those titles no Query Loop context.
+	add_filter( 'render_block_data', __NAMESPACE__ . '\\enter_query_loop' );
+	add_filter( 'render_block_core/post-template', __NAMESPACE__ . '\\leave_query_loop', PHP_INT_MAX );
+	// Last, so the level comes from the heading that the block finally printed after other filters changed it.
+	add_filter( 'render_block_core/post-title', __NAMESPACE__ . '\\record_title_level', PHP_INT_MAX, 3 );
 	// Before do_blocks (9), so the filter sees only the author's HTML and not the headings that blocks in it render.
 	add_filter( 'the_content', __NAMESPACE__ . '\\relevel_content', 8 );
 }
 
 /**
- * Reads or replaces the title levels recorded for this request, keyed by blog and post ID.
+ * Reads or replaces the title levels recorded for this request.
  *
- * A post ID is only unique within one site of a multisite network.
- *
- * Block templates render a post's title block before its post content block, so
- * the post's title level is known by the time its body is filtered.
- *
- * @param array<string,int>|null $replace Levels to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
- * @return array<string,int> The stored levels, keyed `<blog ID>:<post ID>`.
+ * @param array<string,array{level:int,in_loop:bool}>|null $replace Entries to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
+ * @return array<string,array{level:int,in_loop:bool}> The stored entries, keyed `<blog ID>:<post ID>`, with whether the title sat in a Query Loop.
  */
 function title_levels( ?array $replace = null ): array {
 	static $stored = [];
@@ -91,14 +81,54 @@ function title_levels( ?array $replace = null ): array {
  * @return string The key.
  */
 function title_key( int $post_id ): string {
+	// A post ID is only unique within one site of a multisite network.
 	return get_current_blog_id() . ':' . $post_id;
 }
 
 /**
- * Records the level of a post title block that printed something.
+ * Reads or replaces how many Query Loops are rendering at this moment.
  *
- * Runs after the block rendered, so a title that printed nothing, or that
- * printed a paragraph (level 0), records nothing.
+ * @param int|null $replace The depth to store instead of the current one. Null only reads, and 0 resets, which tests use.
+ * @return int The depth, 0 outside any Query Loop.
+ */
+function query_loop_depth( ?int $replace = null ): int {
+	static $depth = 0;
+
+	if ( $replace !== null ) {
+		$depth = max( 0, $replace );
+	}
+
+	return $depth;
+}
+
+/**
+ * Counts a Query Loop (post template block) that is about to render.
+ *
+ * @param array $parsed_block The parsed block.
+ * @return array The block, unchanged.
+ */
+function enter_query_loop( $parsed_block ) {
+	if ( ( $parsed_block['blockName'] ?? '' ) === 'core/post-template' ) {
+		query_loop_depth( query_loop_depth() + 1 );
+	}
+
+	return $parsed_block;
+}
+
+/**
+ * Counts a Query Loop (post template block) as finished.
+ *
+ * @param string|mixed $block_content The rendered block HTML.
+ * @return string|mixed The block HTML, unchanged.
+ */
+function leave_query_loop( $block_content ) {
+	query_loop_depth( query_loop_depth() - 1 );
+
+	return $block_content;
+}
+
+/**
+ * Records the level of the heading that a post title block printed.
  *
  * @param string|mixed   $block_content The rendered block HTML.
  * @param array          $block         The parsed block.
@@ -106,26 +136,38 @@ function title_key( int $post_id ): string {
  * @return string|mixed The block HTML, unchanged.
  */
 function record_title_level( $block_content, array $block, $instance = null ) {
-	if ( ( $block['blockName'] ?? '' ) !== 'core/post-title' || ! is_string( $block_content ) || trim( $block_content ) === '' ) {
+	if ( ! is_string( $block_content ) ) {
 		return $block_content;
 	}
 
-	// The block's own default is 2 when it has no `level` attribute.
-	$level   = (int) ( $block['attrs']['level'] ?? 2 );
-	$post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
-	if ( $level > 0 && $post_id > 0 ) {
-		title_levels( [ title_key( $post_id ) => $level ] + title_levels() );
+	// The printed tag, not the block's `level` attribute, because a block filter can change the tag.
+	$title = new Heading_Processor( $block_content );
+	$level = null;
+	while ( $level === null && $title->next_tag() ) {
+		$level = $title->heading_level();
 	}
+
+	$post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
+	if ( $level === null || $post_id < 1 ) {
+		return $block_content;
+	}
+
+	$key     = title_key( $post_id );
+	$stored  = title_levels();
+	$in_loop = query_loop_depth() > 0;
+
+	// A template can list the post in a Query Loop too, and that loop's title must not outrank the post's own title.
+	if ( $in_loop && isset( $stored[ $key ] ) && ! $stored[ $key ]['in_loop'] ) {
+		return $block_content;
+	}
+
+	title_levels( [ $key => compact( 'level', 'in_loop' ) ] + $stored );
 
 	return $block_content;
 }
 
 /**
  * Re-levels the headings in a post body to sit below the post title.
- *
- * The body is re-levelled to one below the title level recorded for its own post.
- * With none recorded, the `hm_relative_headings_top_level` filter supplies the
- * level, and a non-numeric result (the default is null) leaves the body as is.
  *
  * @param string $content The post body HTML.
  * @return string The body with its headings re-levelled.
@@ -136,10 +178,11 @@ function relevel_content( $content ) {
 		return $content;
 	}
 
-	$level = title_levels()[ title_key( (int) get_the_ID() ) ] ?? null;
+	$post_id = (int) get_the_ID();
+	$level   = title_levels()[ title_key( $post_id ) ]['level'] ?? null;
 
 	if ( $level === null ) {
-		$filtered = apply_filters( 'hm_relative_headings_top_level', null );
+		$filtered = apply_filters( 'hm_relative_headings_top_level', null, $post_id );
 		// Without a recorded title level or a site-set level, leave the content alone.
 		if ( ! is_numeric( $filtered ) ) {
 			return $content;

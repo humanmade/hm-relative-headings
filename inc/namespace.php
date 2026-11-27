@@ -50,7 +50,8 @@ function anchor_headings( string $html, int $top ): string {
  */
 function bootstrap(): void {
 	// A Query Loop renders its titles between these two hooks, and core gives those titles no Query Loop context.
-	add_filter( 'render_block_data', __NAMESPACE__ . '\\enter_query_loop' );
+	// Last, so the block name is the final one after other render_block_data filters ran.
+	add_filter( 'render_block_data', __NAMESPACE__ . '\\enter_query_loop', PHP_INT_MAX );
 	add_filter( 'render_block_core/post-template', __NAMESPACE__ . '\\leave_query_loop', PHP_INT_MAX );
 	// Last, so the level comes from the heading that the block finally printed after other filters changed it.
 	add_filter( 'render_block_core/post-title', __NAMESPACE__ . '\\record_title_level', PHP_INT_MAX, 3 );
@@ -61,8 +62,8 @@ function bootstrap(): void {
 /**
  * Reads or replaces the title levels recorded for this request.
  *
- * @param array<string,array{level:int,in_loop:bool}>|null $replace Entries to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
- * @return array<string,array{level:int,in_loop:bool}> The stored entries, keyed `<blog ID>:<post ID>`, with whether the title sat in a Query Loop.
+ * @param array<string,array{main:?int,loop:?int}>|null $replace Entries to store instead of the current ones. Null only reads, and [] clears, which tests use to reset.
+ * @return array<string,array{main:?int,loop:?int}> The stored entries, keyed `<blog ID>:<post ID>`. Each holds the level of the post's title outside any Query Loop (`main`) and inside one (`loop`), or null when none rendered.
  */
 function title_levels( ?array $replace = null ): array {
 	static $stored = [];
@@ -143,31 +144,38 @@ function record_title_level( $block_content, array $block, $instance = null ) {
 	// The printed tag, not the block's `level` attribute, because a block filter can change the tag.
 	$title = new Heading_Processor( $block_content );
 	$level = null;
+	$first = null;
+	// An extra heading in the output, such as a screen-reader one, must not be taken for the title.
 	while ( $level === null && $title->next_tag() ) {
-		$level = $title->heading_level();
+		$found = $title->heading_level();
+		$first ??= $found;
+		$level   = $found !== null && $title->has_class( 'wp-block-post-title' ) ? $found : null;
 	}
+	$level ??= $first;
 
 	$post_id = (int) ( $instance->context['postId'] ?? get_the_ID() );
 	if ( $level === null || $post_id < 1 ) {
 		return $block_content;
 	}
 
-	$key     = title_key( $post_id );
-	$stored  = title_levels();
-	$in_loop = query_loop_depth() > 0;
+	$key    = title_key( $post_id );
+	$stored = title_levels();
+	$entry  = $stored[ $key ] ?? [
+		'main' => null,
+		'loop' => null,
+	];
+	// A template can list the post in a Query Loop too, and that loop's title sets the level only for the content inside the loop.
+	$entry[ query_loop_depth() > 0 ? 'loop' : 'main' ] = $level;
 
-	// A template can list the post in a Query Loop too, and that loop's title must not outrank the post's own title.
-	if ( $in_loop && isset( $stored[ $key ] ) && ! $stored[ $key ]['in_loop'] ) {
-		return $block_content;
-	}
-
-	title_levels( [ $key => compact( 'level', 'in_loop' ) ] + $stored );
+	title_levels( [ $key => $entry ] + $stored );
 
 	return $block_content;
 }
 
 /**
  * Re-levels the headings in a post body to sit below the post title.
+ *
+ * Content inside a Query Loop sits below that loop's title for the post, and content outside any loop below the post's main title.
  *
  * @param string $content The post body HTML.
  * @return string The body with its headings re-levelled.
@@ -179,7 +187,7 @@ function relevel_content( $content ) {
 	}
 
 	$post_id = (int) get_the_ID();
-	$level   = title_levels()[ title_key( $post_id ) ]['level'] ?? null;
+	$level   = title_levels()[ title_key( $post_id ) ][ query_loop_depth() > 0 ? 'loop' : 'main' ] ?? null;
 
 	if ( $level === null ) {
 		$filtered = apply_filters( 'hm_relative_headings_top_level', null, $post_id );

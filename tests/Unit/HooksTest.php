@@ -80,16 +80,22 @@ class HooksTest extends TestCase {
 	}
 
 	/**
-	 * Gets the stored title levels without the Query Loop flags.
+	 * Re-levels a body that renders inside a Query Loop.
 	 *
-	 * @return array<string,int>
+	 * @param string $html The body HTML.
+	 * @return string The re-levelled body.
 	 */
-	private function recorded_levels(): array {
-		return array_map( static fn( array $entry ) => $entry['level'], title_levels() );
+	private function relevel_in_loop( string $html ): string {
+		enter_query_loop( [ 'blockName' => 'core/post-template' ] );
+		$result = relevel_content( $html );
+		leave_query_loop( '' );
+
+		return $result;
 	}
 
 	public function testBootstrapRegistersAllHooks(): void {
-		Filters\expectAdded( 'render_block_data' )->once()->with( 'HM\Relative_Headings\enter_query_loop' );
+		// Last, so the loop is counted from the final block name after other render_block_data filters ran.
+		Filters\expectAdded( 'render_block_data' )->once()->with( 'HM\Relative_Headings\enter_query_loop', PHP_INT_MAX );
 		// Last, so the loop counts as finished only after other filters on its output ran.
 		Filters\expectAdded( 'render_block_core/post-template' )->once()->with( 'HM\Relative_Headings\leave_query_loop', PHP_INT_MAX );
 		// The last priority sees what other filters did to the title, and the callback needs the block instance, the third argument.
@@ -145,7 +151,7 @@ class HooksTest extends TestCase {
 		// The attributes say level 1, and a filter changed the printed tag to h4 inside a wrapper.
 		$this->render_title( '<div class="wrap"><h4 class="wp-block-post-title"><a href="/">Title</a></h4></div>' );
 
-		$this->assertSame( [ '1:7' => 4 ], $this->recorded_levels() );
+		$this->assertSame( [ '1:7' => [ 'main' => 4, 'loop' => null ] ], title_levels() );
 		$this->assertSame( '<h5>A</h5>', relevel_content( '<h1>A</h1>' ) );
 	}
 
@@ -189,7 +195,7 @@ class HooksTest extends TestCase {
 		$this->current_post_id = 99;
 		$this->render_title( 3, 7 );
 
-		$this->assertSame( [ '1:7' => 3 ], $this->recorded_levels() );
+		$this->assertSame( [ '1:7' => [ 'main' => 3, 'loop' => null ] ], title_levels() );
 		$this->current_post_id = 7;
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
 	}
@@ -200,7 +206,7 @@ class HooksTest extends TestCase {
 		$this->current_post_id = 12;
 		$this->render_title( 3, null );
 
-		$this->assertSame( [ '1:12' => 3 ], $this->recorded_levels() );
+		$this->assertSame( [ '1:12' => [ 'main' => 3, 'loop' => null ] ], title_levels() );
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
 	}
 
@@ -215,7 +221,7 @@ class HooksTest extends TestCase {
 	public function testMissingInstanceFallsBackToTheCurrentPost(): void {
 		record_title_level( '<h3>Title</h3>', [ 'blockName' => 'core/post-title', 'attrs' => [] ], null );
 
-		$this->assertSame( [ '1:7' => 3 ], $this->recorded_levels() );
+		$this->assertSame( [ '1:7' => [ 'main' => 3, 'loop' => null ] ], title_levels() );
 	}
 
 	public function testLevelRecordedForAnotherPostIsNotUsed(): void {
@@ -282,25 +288,44 @@ class HooksTest extends TestCase {
 		$this->assertSame( '<h2>A</h2>', relevel_content( '<h1>A</h1>' ) );
 	}
 
-	public function testMainTitleIsNotReplacedByALaterQueryLoopTitle(): void {
+	public function testQueryLoopTitleSetsTheLoopLevelAndNotTheMainLevel(): void {
 		$this->render_title( 3 );
 		$this->render_title( 1, 7, true );
 
+		$this->assertSame( [ '1:7' => [ 'main' => 3, 'loop' => 1 ] ], title_levels() );
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+		$this->assertSame( '<h2>A</h2>', $this->relevel_in_loop( '<h1>A</h1>' ) );
 	}
 
-	public function testQueryLoopTitleIsReplacedByALaterMainTitle(): void {
+	public function testMainTitleAfterAQueryLoopTitleKeepsBothLevels(): void {
 		$this->render_title( 1, 7, true );
 		$this->render_title( 3 );
 
-		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+		$this->assertSame( [ '1:7' => [ 'main' => 3, 'loop' => 1 ] ], title_levels() );
+	}
+
+	public function testQueryLoopTitleDoesNotSetTheLevelOutsideItsLoop(): void {
+		Filters\expectApplied( self::FILTER )->once()->with( null, 7 );
+
+		$this->render_title( 3, 7, true );
+
+		$this->assertSame( self::GRANOLA, relevel_content( self::GRANOLA ) );
+		$this->assertSame( '<h4>A</h4>', $this->relevel_in_loop( '<h1>A</h1>' ) );
+	}
+
+	public function testMainTitleDoesNotSetTheLevelInsideAQueryLoop(): void {
+		Filters\expectApplied( self::FILTER )->once()->with( null, 7 );
+
+		$this->render_title( 3 );
+
+		$this->assertSame( self::GRANOLA, $this->relevel_in_loop( self::GRANOLA ) );
 	}
 
 	public function testQueryLoopTitleIsReplacedByALaterQueryLoopTitle(): void {
 		$this->render_title( 1, 7, true );
 		$this->render_title( 3, 7, true );
 
-		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+		$this->assertSame( '<h4>A</h4>', $this->relevel_in_loop( '<h1>A</h1>' ) );
 	}
 
 	public function testTitleAfterAnInnerLoopEndedIsStillInTheOuterLoop(): void {
@@ -310,11 +335,24 @@ class HooksTest extends TestCase {
 		enter_query_loop( $loop );
 		enter_query_loop( $loop );
 		leave_query_loop( '' );
-		// Still inside the outer loop, so this title must not replace the main title.
+		// Still inside the outer loop, so this title must set the loop level and not the main level.
 		record_title_level( '<h1>Title</h1>', [ 'blockName' => 'core/post-title' ], (object) [ 'context' => [ 'postId' => 7 ] ] );
 		leave_query_loop( '' );
 
+		$this->assertSame( [ '1:7' => [ 'main' => 3, 'loop' => 1 ] ], title_levels() );
 		$this->assertSame( '<h4>A</h4>', relevel_content( '<h1>A</h1>' ) );
+	}
+
+	public function testTitleHeadingCarriesTheTitleClassEvenAfterAnotherHeading(): void {
+		$this->render_title( '<h2 class="screen-reader-text">Skip</h2><h1 class="wp-block-post-title">Title</h1>' );
+
+		$this->assertSame( [ '1:7' => [ 'main' => 1, 'loop' => null ] ], title_levels() );
+	}
+
+	public function testHeadingWithoutTheTitleClassStillRecordsItsLevel(): void {
+		$this->render_title( '<h4>Title</h4>' );
+
+		$this->assertSame( [ '1:7' => [ 'main' => 4, 'loop' => null ] ], title_levels() );
 	}
 
 	public function testQueryLoopDepthCountsNestedLoops(): void {

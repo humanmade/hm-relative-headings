@@ -38,17 +38,20 @@ needs WordPress 6.5 or newer and has no settings page.
 
 ## Set the level for your theme
 
-Block themes need no setup. The plugin reads the level of the heading that the
-Post Title block prints before the Post Content block, so a filter that changes
-the title's tag changes the level too. A title at level 2 puts the content's
-highest heading at `<h3>`. A Post Title block with no level counts as level 2,
-which is the block's default.
+Block themes need no setup. The plugin reads the level of the heading with the
+class `wp-block-post-title` that the Post Title block prints before the Post
+Content block, so a filter that changes the title's tag changes the level too.
+A title at level 2 puts the content's highest heading at `<h3>`. A Post Title
+block with no level counts as level 2, which is the block's default.
 
-Each post's content sits below that post's own title. This holds in query loops
-and next to an excerpt, and a title that belongs to another post on the page
-does not change it. A Post Title block outside a Query Loop always sets the
-level for its post. A Query Loop that lists the same post sets the level only
-when the template has no such Post Title block for that post.
+Each post's content sits below that post's own title, and a title that belongs
+to another post on the page does not change it. Content inside a Query Loop
+sits below that loop's Post Title block for the post. Content outside any
+Query Loop sits below the post's main Post Title block, the one outside any
+loop. A Query Loop title never sets the level for content outside its loop,
+and the main title never sets it for content inside a loop. When the matching
+title is missing, the content follows the filter below, or stays unchanged
+without it.
 
 Classic themes are not supported. A classic theme prints its title with
 template code, so the plugin cannot read the title's level.
@@ -89,7 +92,7 @@ add_filter( 'hm_relative_headings_top_level', function ( $level, $post_id ) {
   headings that you wrote in the content, before blocks and shortcodes in it
   render. A heading that a Query Loop, Latest Posts block, table of contents or
   shortcode prints keeps its level, and a title that such a block prints for
-  the same post does not change the level of the content around it.
+  the same post does not change the level of the content outside that block.
 - **Text that only looks like a heading.** Headings inside HTML comments,
   scripts, styles and text areas, in attribute values, and in custom elements
   such as `<h1-card>` are not headings, so the plugin leaves them as they are.
@@ -104,8 +107,7 @@ add_filter( 'hm_relative_headings_top_level', function ( $level, $post_id ) {
 - **Heading block settings.** The editor still shows the level that the author
   chose for a Heading block, while the page shows the new level.
 - **Headings inside `<select>`, `<svg>` and shortcode attributes.** These still
-  count and change, because the plugin does not track which element a tag sits
-  in.
+  count and change.
 
 ## Development
 

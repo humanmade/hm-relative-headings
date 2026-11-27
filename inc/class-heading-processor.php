@@ -37,6 +37,7 @@ class Heading_Processor extends \WP_HTML_Tag_Processor {
 		$this->release_bookmark( 'heading' );
 
 		// Core has no rename method, so queue the replacement as WP_HTML_Processor does, changing only the digit.
+		// WP_HTML_Text_Replacement needs WordPress 6.5+, because before 6.5 its second argument was an end offset, not a length.
 		$this->lexical_updates[] = new \WP_HTML_Text_Replacement( $name_at + 1, 1, (string) $level );
 	}
 }

@@ -15,6 +15,7 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 	public function set_up(): void {
 		parent::set_up();
 		\HM\Relative_Headings\title_levels( [] );
+		\HM\Relative_Headings\query_loop_depth( 0 );
 	}
 
 	public function testBodyStartsOneLevelBelowTheTitleBlockInsideAGroup(): void {
@@ -133,12 +134,13 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 		$this->go_to( get_permalink( $page_id ) );
 		the_post();
 
-		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /-->' );
+		// The first body's loop prints a title for the post. The second body renders after it, and must still sit below the main title.
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /--><!-- wp:post-content /--><!-- wp:post-content /-->' );
 
 		$this->assertStringContainsString( '>Outer title</h1>', $html );
 		$this->assertStringContainsString( '<h3 class="wp-block-post-title">Outer title</h3>', $html, 'The loop must list the outer post.' );
-		$this->assertStringContainsString( '<h2>Outer heading</h2>', $html );
-		$this->assertSame( 1, substr_count( $html, '<h3 class="wp-block-post-title">' ), 'The loop title is not re-levelled.' );
+		$this->assertSame( 2, substr_count( $html, '<h2>Outer heading</h2>' ), 'Both bodies sit below the main title.' );
+		$this->assertSame( 2, substr_count( $html, '<h3 class="wp-block-post-title">' ), 'Each body prints one loop title, which is not re-levelled.' );
 	}
 
 	public function testQueryLoopInTheTemplateThatListsTheSamePostKeepsTheMainTitleLevel(): void {
@@ -158,6 +160,48 @@ class RelativeHeadingsTest extends WP_UnitTestCase {
 		$this->assertStringContainsString( '<h3 class="wp-block-post-title">Outer title</h3>', $html, 'The loop must list the page.' );
 		$this->assertStringContainsString( '<h2>Weekly sync</h2>', $html );
 		$this->assertStringContainsString( '<h3>Actions</h3>', $html );
+	}
+
+	public function testPostContentInsideAQueryLoopSitsBelowTheLoopTitleNotTheMainTitle(): void {
+		// The only page, so the loop of pages lists the post that the main title and body belong to.
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_title'   => 'Outer title',
+				'post_content' => self::BODY,
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		$loop = '<!-- wp:query {"queryId":1,"query":{"perPage":2,"postType":"page","inherit":false}} -->'
+			. '<div class="wp-block-query"><!-- wp:post-template -->'
+			. '<!-- wp:post-title {"level":3} /--><!-- wp:post-content /-->'
+			. '<!-- /wp:post-template --></div><!-- /wp:query -->';
+
+		$html = do_blocks( '<!-- wp:post-title {"level":1} /-->' . $loop . '<!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '<h3 class="wp-block-post-title">Outer title</h3>', $html, 'The loop must list the page.' );
+		$this->assertSame( 1, substr_count( $html, '<h4>Weekly sync</h4>' ), 'The loop body sits below the loop title.' );
+		$this->assertSame( 1, substr_count( $html, '<h2>Weekly sync</h2>' ), 'The main body sits below the main title.' );
+	}
+
+	public function testQueryLoopTitleDoesNotSetTheLevelOfTheContentOutsideTheLoop(): void {
+		// The only page, so the loop of pages lists the post itself, and the template has no main title block.
+		$page_id = self::factory()->post->create(
+			[
+				'post_type'    => 'page',
+				'post_content' => self::BODY,
+			]
+		);
+		$this->go_to( get_permalink( $page_id ) );
+		the_post();
+
+		$html = do_blocks( $this->title_loop( 3, 'page' ) . '<!-- wp:post-content /-->' );
+
+		$this->assertStringContainsString( '</h3>', $html, 'The loop must have printed a title.' );
+		$this->assertStringContainsString( '<h1>Weekly sync</h1>', $html );
+		$this->assertStringContainsString( '<h2>Actions</h2>', $html );
 	}
 
 	public function testBodyLevelFollowsTheTagThatABlockFilterChangedTheTitleTo(): void {

@@ -24,12 +24,24 @@ renders as:
 <h4>Actions</h4>
 ```
 
+The following examples are real WordPress output, before and after the plugin
+runs. In this one, a block theme prints the post title as an `<h1>`, so the
+content's highest heading moves from `<h1>` to `<h2>`:
+
+![Before: the post title and the content's first heading are both H1. After: the content's headings move down one level, to H2, H3 and H4.](docs/images/title-block.png)
+
 The plugin also moves headings up. If every heading in the content is too
 deep, such as `<h4>` under an `<h2>` title, the highest one moves up to
 `<h3>`. Levels stay between `<h1>` and `<h6>`, so headings that a shift pushes
 past `<h6>` merge into `<h6>`, and a very deep outline loses the distinction
 between its lowest levels. Content with no headings, or with headings that are
 already at the right level, is not changed.
+
+![Before: an H2 post title is followed by H4 and H5 headings. After: they move up to H3 and H4.](docs/images/body-too-deep.png)
+
+![Before: headings H1 to H6 with the top level set to 4. After: they become H4, H5, and the last four all become H6.](docs/images/clamp-h6.png)
+
+![Before and after are the same: an H2 post title is followed by H3 and H4 headings.](docs/images/already-correct.png)
 
 ## Install
 
@@ -53,6 +65,8 @@ and the main title never sets it for content inside a loop. When the matching
 title is missing, the content follows the filter below, or stays unchanged
 without it.
 
+![Before: an H1 page title with H1 content, then a Query Loop with an H3 title for the same page and H1 content. After: the main content starts at H2, and the content inside the loop starts at H4, below the loop's H3 title.](docs/images/query-loop.png)
+
 Classic themes are not supported. A classic theme prints its title with
 template code, so the plugin cannot read the title's level.
 
@@ -70,6 +84,8 @@ add_filter( 'hm_relative_headings_top_level', function () {
 	return 3;
 } );
 ```
+
+![Before: notes pasted with H1 and H2 headings. After: with the filter returning 3, they become H3 and H4.](docs/images/filter-level-3.png)
 
 The filter takes the level, which is null by default, and the ID of the post
 being rendered. The plugin keeps the result between 1 and 6. To set the level
@@ -99,6 +115,8 @@ add_filter( 'hm_relative_headings_top_level', function ( $level, $post_id ) {
   Code that you show as text, such as `&lt;h1&gt;` in a paragraph, is also safe.
   A real `<h1>` tag inside a `<pre>` block is a heading, so the plugin changes
   it.
+
+![Before: an H1 post title with an H1 heading, a commented-out heading, escaped code, a script, an attribute value and a custom element. After: only the real heading moves to H2.](docs/images/lookalikes.png)
 
 ## Limits
 

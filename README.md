@@ -1,5 +1,7 @@
 # HM Relative Headings
 
+Status: ready for testing
+
 HM Relative Headings moves the headings in a post's content so that they sit
 below the post title. The highest heading in the content becomes one level
 below the title, and the other headings keep their level relative to it.
